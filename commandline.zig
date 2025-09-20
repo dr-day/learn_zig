@@ -1,21 +1,30 @@
 const std = @import("std");
 const d = @import("src/date.zig");
+const unicode = @import("src/unicode.zig");
 
 const print = std.debug.print;
 
 const TIME_ZONE_OFFSET: i64 = 12 * 60 * 60; //12 hours ahead
 const FILE_NAME = "/Users/adam/projects/japanese/data/srs_words.json";
-
+const MAX_TEXT_LENGTH = 40;
 const Word = struct {
-    kana: []const u8,
-    kanji: []const u8,
-    strength: u16,
-    reviews: u16,
-    failures: u16,
-    day: u16,
-    month: u16,
-    year: u16,
+    kana: [MAX_TEXT_LENGTH]u8 = [_]u8{0} ** MAX_TEXT_LENGTH,
+    kanji: [MAX_TEXT_LENGTH]u8 = [_]u8{0} ** MAX_TEXT_LENGTH,
+    strength: u16 = 0,
+    reviews: u16 = 0,
+    failures: u16 = 0,
+    day: u16 = 0,
+    month: u16 = 0,
+    year: u16 = 0,
     new: bool = false,
+    pub fn get_kana(self: *Word) []u8 {
+        const len = std.mem.indexOf(u8, &self.kana, "\x00") orelse MAX_TEXT_LENGTH;
+        return self.kana[0..len];
+    }
+    pub fn get_kanji(self: *Word) []u8 {
+        const len = std.mem.indexOf(u8, &self.kanji, "\x00") orelse MAX_TEXT_LENGTH;
+        return self.kanji[0..len];
+    }
     fn print(self: *Word) void {
         std.debug.print(
             \\"kana": "{s}",
@@ -27,16 +36,19 @@ const Word = struct {
             \\"month": {d},
             \\"year": {d},
             \\"new": {},
-        , .{ self.kana, self.kanji, self.strength, self.reviews, self.failures, self.day, self.month, self.year, self.new });
+            \\
+        , .{ self.get_kana(), self.get_kanji(), self.strength, self.reviews, self.failures, self.day, self.month, self.year, self.new });
     }
 
     pub fn set_value_from_key(self: *Word, key: []const u8, value: []const u8) !void {
         if (std.mem.eql(u8, key, "kana")) {
-            self.kana = value;
+            std.debug.assert(value.len <= MAX_TEXT_LENGTH);
+            @memcpy(self.kana[0..(value.len)], value);
         } else if (std.mem.eql(u8, key, "strength")) {
             self.strength = try std.fmt.parseInt(u16, value, 10);
         } else if (std.mem.eql(u8, key, "kanji")) {
-            self.kanji = value;
+            std.debug.assert(value.len <= MAX_TEXT_LENGTH);
+            @memcpy(self.kanji[0..(value.len)], value);
         } else if (std.mem.eql(u8, key, "reviews")) {
             self.reviews = try std.fmt.parseInt(u16, value, 10);
         } else if (std.mem.eql(u8, key, "failures")) {
@@ -58,6 +70,7 @@ const Entry = struct {
     next_entry: ?*Entry = null,
     pub fn create(allocator: std.mem.Allocator) !*Entry {
         var self: *Entry = try allocator.create(Entry);
+        self.item = Word{};
         self.next_entry = null;
         return self;
     }
@@ -142,8 +155,24 @@ pub fn main() !void {
         }
     }
     var list_loop = list.head;
+    var word_count: u16 = 0;
+    var kanji_map = std.AutoHashMap(u32, void).init(allocator);
     while (list_loop) |l| {
-        l.item.print();
+        // l.item.print();
         list_loop = l.next_entry;
+        word_count += 1;
+        var decoder = unicode.Decoder.new(&l.item.kanji);
+        while (decoder.next()) |code| {
+            if (unicode.is_kanji(code)) {
+                try kanji_map.put(code, {});
+            }
+        }
+    }
+    print("Number if words: {}\n", .{word_count});
+    print("Number if kanji: {}\n", .{kanji_map.count()});
+    var kanji_iterator = kanji_map.keyIterator();
+    while (kanji_iterator.next()) |key| {
+        var buf = [_]u8{0} ** 4;
+        print("{s}", .{unicode.encode(key.*, &buf)});
     }
 }
